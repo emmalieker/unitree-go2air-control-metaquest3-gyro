@@ -1,0 +1,13 @@
+logs/
+__pycache__/
+*.pyc
+.venv/
+venv/
+.DS_Store
+*.bak
+
+# self-signed certificate made by QUEST_LINK = "wifi" (private key: never commit)
+certs/
+
+# backups
+*_backup.*

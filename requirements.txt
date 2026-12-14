@@ -1,0 +1,6 @@
+# Python 3.13 recommended (3.12-3.14 have wheels for all of these on Windows, macOS and Linux).
+unitree_webrtc_connect                            # real dog; the twin uses its own stand-in (twin_shim)
+aiohttp==3.14.5
+numpy==2.5.5
+opencv-python==5.1.0.95
+cryptography==51.0.1 ; sys_platform == "win32"    # Wi-Fi certificate where openssl is missing (Windows)
