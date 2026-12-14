@@ -4,7 +4,7 @@ Steer a **Unitree Go2 Air robot dog** by tilting and turning your head in a **Me
 
 ![Head-tilt page driving the MuJoCo twin: zone 4 forward (0.8 m/s), speed-zone gauge bottom right, inset top right = twin chase camera](docs/zones.png)
 
-> **Status:** v1.3.0 (2026-12-14): the steering maths moved into the importable module `steer_tilt.py` (same commands as v1.2.7 on 4,000 random inputs; tested end to end in the [MuJoCo digital twin](https://github.com/emmalieker/unitree-go2air-digital-twin)). v1.2.7: Quest link over USB and Wi-Fi at once. v1.2.x: race hook, Windows support. v1.1.x: speed zones (4 forward levels, full speed at 24°), inset window, controller buttons, twin-only third-person view. Used by the author on a Quest 3 with the twin and in the two-player race (December 2026). Driving the real dog is not yet documented here.
+> **Status:** v1.3.1 (2026-12-14): in the race, a trigger held through GO gets a fresh neutral at GO (`GO_SETS_NEUTRAL`). v1.3.0: the steering maths moved into the importable module `steer_tilt.py` (same commands as v1.2.7 on 4,000 random inputs; tested end to end in the [MuJoCo digital twin](https://github.com/emmalieker/unitree-go2air-digital-twin)). v1.2.7: Quest link over USB and Wi-Fi at once. v1.2.x: race hook, Windows support. v1.1.x: speed zones (4 forward levels, full speed at 24°), inset window, controller buttons, twin-only third-person view. Used by the author on a Quest 3 with the twin and in the two-player race (December 2026). Driving the real dog is not yet documented here.
 
 ## Steering
 

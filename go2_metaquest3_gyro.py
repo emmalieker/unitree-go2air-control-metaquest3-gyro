@@ -92,7 +92,9 @@ v1.2.7 (2026-12-11): QUEST_LINK "both" = USB http (SERVER_PORT) + Wi-Fi https (W
 v1.2.6 (2026-12-11): race: X-hold teleport blocked between GO and the finish.
 v1.3.0 (2026-12-14): steering maths and its master values moved to steer_tilt.py (TiltSteer);
   behaviour unchanged (same commands on 4000 random ticks). Edit steering values there.
-Author: Emma L. D. Lieker, 2026-12-04 (1.2.6-1.2.7: 2026-12-11, 1.3.0: 2026-12-14), Version 1.3.0
+v1.3.1 (2026-12-14): race: GO_SETS_NEUTRAL - a trigger held through GO (READY is both triggers now)
+  gets a fresh neutral at GO, so looking down while waiting does not start the dog at once.
+Author: Emma L. D. Lieker, 2026-12-04 (1.2.6-1.2.7: 2026-12-11, 1.3.0-1.3.1: 2026-12-14), Version 1.3.1
 """
 
 # =============================================================================
@@ -151,6 +153,7 @@ CLUTCH         = "hold"         # "hold" = moves only while trigger / pinch is h
 MOVE_SEND_HZ   = 10             # Move commands per second
 
 AUTO_RESET_WHEN_DOWN = True     # dog sitting / prone + tilt -> Reset (L2+X) first, then move
+GO_SETS_NEUTRAL = True          # race: a clutch held through GO gets a fresh neutral (head pose at GO)
 DOWN_MODES     = {10: "sitting", 6: "prone (locking posture)"}   # sportmodestate mode -> text (seen on the user's dog 2026-12-03)
 DAMPING_MODES  = {7: "damping"} # never auto-reset from these: press 1
 WAIT_MODES     = {8: "standing up"}   # dog busy recovering: steering waits until it leaves this mode
@@ -344,6 +347,7 @@ class Control:
         self.steer = steer_tilt.TiltSteer(**{k: globals()[k] for k in steer_tilt.MASTER})
         self.press_pose = None                   # head pose in the message where the clutch went down
         self.press_roll = 0.0
+        self.race_locked = False                 # race lock seen on the last tick (GO = lock -> unlock)
         self.inset = "on" if INSET_ON else "off"
         self.sat = False                         # True after Y sent Sit (until a stand-up is sent)
         self.view_mode = MAIN_VIEW if _TWIN else "first"   # real dog: no 3rd-person camera
@@ -542,6 +546,13 @@ class Control:
         pose_ok = self.pose is not None and now - self.pose[3] <= POSE_LOST_STOP_S
         pitch, yaw, held = (self.pose[0], self.pose[1], self.pose[2]) if pose_ok else (0.0, 0.0, False)
         blocked = ""
+
+        # Race GO (lock ends) with the clutch held: re-press it now, so neutral = head pose at GO.
+        race_locked = _RACE is not None and _RACE.locked()
+        if GO_SETS_NEUTRAL and self.race_locked and not race_locked and held:
+            self.steer.clutch, self.steer.abort_latched = False, False
+            self.press_pose, self.press_roll = (pitch, yaw), self.roll
+        self.race_locked = race_locked
 
         # Steering module: clutch edges, neutral, abort, smoothing, zones -> target (tx, ty, tz).
         was_clutched = self.clutch
