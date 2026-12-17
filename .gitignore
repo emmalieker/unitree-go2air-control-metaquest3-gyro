@@ -11,3 +11,6 @@ certs/
 
 # backups
 *_backup.*
+
+# dev-only helper scripts, never published
+Misc/
