@@ -3,10 +3,12 @@ steer_tilt.py - head-tilt steering for the Unitree Go2: Meta Quest 3 head pose i
 
 What it does
   Turns the headset's head angles into a Sport API Move command (x m/s forward, y m/s left,
-  z rad/s left). Hold the clutch (trigger / pinch) and tilt your head: down = forward,
-  up = backward, left / right = turn. Pressing the clutch sets "neutral" (the head pose at
-  that moment), so you can sit or stand however you like. Tilting too far stops the dog and
-  locks steering until you release and press the clutch again.
+  z rad/s left). Tilt your head: down = forward, up = backward, left / right = turn.
+  CLUTCH "none" (default): steering is on whenever the headset sends a pose. "Neutral" (straight
+    ahead) is the head pose when steering starts and is set again by a recentre (trigger pull).
+    Tilting too far stops the dog until the head comes back inside the dead zone.
+  CLUTCH "hold": steering only while the trigger / pinch is held; each press sets neutral, and
+    after a too-far tilt you release and press again.
   This file only does the maths. It opens no network connection and sends nothing, so any
   app can import it: go2_metaquest3_gyro.py (this repo), a race, or your own script.
 
@@ -14,10 +16,12 @@ Steering-module contract (same in steer_sticks.py of the handheld repo)
   NAME, INPUT     text: what the module is and what it reads
   MASTER          names of the master values below; override any of them per instance:
                   TiltSteer(FWD_ZONES=[(6, 0.2), (12, 0.4)])
-  update(inp, dt) inp = dict(pitch, yaw, roll, held, press_pose, press_roll), angles in deg
-                  (pitch + = head up, yaw + = head left, roll + = left ear down). Returns
-                  (target (x, y, z), events). events: "clutch" (clutch went down, neutral set),
-                  "release" (clutch went up), ("abort", limit_deg) (tilted too far).
+  update(inp, dt) inp = dict(pitch, yaw, roll, held, press_pose, press_roll, recentre), angles
+                  in deg (pitch + = head up, yaw + = head left, roll + = left ear down). held =
+                  trigger held (CLUTCH "hold") or pose present (CLUTCH "none"); recentre True =
+                  set neutral to this pose now. Returns (target (x, y, z), events). events:
+                  "clutch" (steering started, neutral set), "neutral" (recentred), "release"
+                  (steering stopped), ("abort", limit_deg) (tilted too far).
   engaged         True while the module wants the dog to move (clutch held, outside the dead zone)
   ramp(dt)        moves the sent command toward the target at the acceleration limits; returns (x, y, z)
   stop()          command back to zero at once (call after StopMove or when a safety gate blocks)
@@ -28,7 +32,9 @@ Inputs   : head pitch / yaw / roll in degrees + clutch state, from the app (WebX
 Outputs  : (x, y, z) for Sport API Move (1008); nothing is sent from here.
 Requires : Python 3 standard library only.
 
-Author: Emma L. D. Lieker, 2026-12-14, Version 1.0.0
+v1.1.0 (2026-12-17): CLUTCH "none" (default, user's choice: testers did not find the trigger)
+  = no trigger needed; recentre input; abort clears back inside the dead zone. "hold" = v1.0.0.
+Author: Emma L. D. Lieker, 2026-12-14 (1.1.0: 2026-12-17), Version 1.1.0
 """
 import math
 
@@ -36,6 +42,7 @@ import math
 # MASTER VALUES - edit these; everything below is derived from them.
 # (Moved unchanged from go2_metaquest3_gyro.py 1.2.7; the user's chosen zones.)
 # =============================================================================
+CLUTCH             = "none"     # "none" = head steers whenever the headset is on (trigger = recentre) | "hold" = only while trigger held
 NEUTRAL_ON_CLUTCH  = True       # True = neutral = head pose at the clutch press; False = level + straight ahead
 SPEED_STYLE        = "zones"    # "zones" = speed steps per tilt zone | "linear" = ramp (values further down)
 FWD_ZONES          = [(6, 0.2), (12, 0.4), (18, 0.6), (24, 0.8)]   # head DOWN (deg) -> forward m/s
@@ -63,7 +70,7 @@ YAW_ACCEL_LIMIT    = 2.0        # rad/s^2
 
 NAME = "head tilt"
 INPUT = "head pitch/yaw/roll (deg) + clutch (trigger or pinch held)"
-MASTER = ("NEUTRAL_ON_CLUTCH", "SPEED_STYLE", "FWD_ZONES", "BACK_ZONES", "YAW_ZONES", "ZONE_HYST_DEG",
+MASTER = ("CLUTCH", "NEUTRAL_ON_CLUTCH", "SPEED_STYLE", "FWD_ZONES", "BACK_ZONES", "YAW_ZONES", "ZONE_HYST_DEG",
           "PITCH_DEADZONE_DEG", "PITCH_FULL_DEG", "YAW_DEADZONE_DEG", "YAW_FULL_DEG",
           "FORWARD_MPS", "BACKWARD_MPS", "TURN_YAW_RATE", "STRAFE_ENABLED", "ROLL_DEADZONE_DEG",
           "ROLL_FULL_DEG", "STRAFE_MPS", "MAX_TILT_ABORT_DEG", "MAX_BACK_ABORT_DEG", "COMBINE_AXES",
@@ -96,6 +103,8 @@ class TiltSteer:
             raise ValueError(f"unknown steer_tilt value(s): {', '.join(sorted(bad))}")
         g = globals()
         self.c = {k: overrides.get(k, g[k]) for k in MASTER}
+        if self.c["CLUTCH"] not in ("none", "hold"):
+            raise ValueError('CLUTCH must be "none" or "hold"')
         self.clutch = False              # clutch as used (False after an abort until re-pressed)
         self.abort_latched = False
         self.neutral = (0.0, 0.0)
@@ -150,16 +159,37 @@ class TiltSteer:
             return 0.0
         return ramp(roll_rel, c["ROLL_DEADZONE_DEG"], c["ROLL_FULL_DEG"]) * c["STRAFE_MPS"]
 
+    def in_dead_zone(self, pitch_rel, yaw_rel):
+        """True when the head is back where no zone (or linear ramp) moves the dog."""
+        c = self.c
+        if c["SPEED_STYLE"] == "zones":
+            return (-c["FWD_ZONES"][0][0] < pitch_rel < c["BACK_ZONES"][0][0]
+                    and abs(yaw_rel) < c["YAW_ZONES"][0][0])
+        return abs(pitch_rel) < c["PITCH_DEADZONE_DEG"] and abs(yaw_rel) < c["YAW_DEADZONE_DEG"]
+
     # -- contract --
     def update(self, inp, dt):
         c, events = self.c, []
         pitch, yaw = inp.get("pitch", 0.0), inp.get("yaw", 0.0)
         roll, held = inp.get("roll", 0.0), bool(inp.get("held"))
-        if held and not self.clutch and not self.abort_latched:          # clutch down: new neutral
+        free = c["CLUTCH"] == "none"
+        if free and held and inp.get("recentre"):                         # trigger: new straight ahead
+            self.neutral, self.neutral_roll = (pitch, yaw), roll
+            self.sm, self.zones, self.abort_latched = (0.0, 0.0), dict(_NO_ZONES), False
+            self.x = self.y = self.z = 0.0
+            if self.clutch:
+                events.append("neutral")
+        if free and self.abort_latched and held and self.in_dead_zone(
+                wrap180(pitch - self.neutral[0]), wrap180(yaw - self.neutral[1])):
+            self.abort_latched = False                                    # head back near centre
+            self.neutral_roll = roll
+            self.clutch, self.sm, self.zones = True, (0.0, 0.0), dict(_NO_ZONES)
+            events.append("clutch")
+        elif held and not self.clutch and not self.abort_latched:          # clutch down: new neutral
             self.clutch = True
             if c["NEUTRAL_ON_CLUTCH"]:
-                self.neutral = inp.get("press_pose") or (pitch, yaw)
-                pr = inp.get("press_roll")
+                self.neutral = (pitch, yaw) if free else (inp.get("press_pose") or (pitch, yaw))
+                pr = None if free else inp.get("press_roll")
                 self.neutral_roll = roll if pr is None else pr
             else:
                 self.neutral, self.neutral_roll = (0.0, 0.0), 0.0

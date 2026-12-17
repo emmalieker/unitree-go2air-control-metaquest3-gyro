@@ -1,10 +1,10 @@
 # Unitree Go2 Air Control (Meta Quest 3, head tilt) – steer the robot dog with your head
 
-Steer a **Unitree Go2 Air robot dog** by tilting and turning your head in a **Meta Quest 3**, while watching the dog's live front camera. Hold the controller trigger (or pinch) as a clutch: tilt your head **down to walk forward**, **up to walk backward**, and **turn left or right to rotate**. Speed grows with the angle. This is the head-tilt variant of [unitree-go2air-control-metaquest3-gaze](https://github.com/emmalieker/unitree-go2air-control-metaquest3-gaze) and uses the same server, safety modes and Mac keys.
+Steer a **Unitree Go2 Air robot dog** by tilting and turning your head in a **Meta Quest 3**, while watching the dog's live front camera. No button to hold (v1.4.0): tilt your head **down to walk forward**, **up to walk backward**, and **turn left or right to rotate**. Speed grows with the angle. This is the head-tilt variant of [unitree-go2air-control-metaquest3-gaze](https://github.com/emmalieker/unitree-go2air-control-metaquest3-gaze) and uses the same server, safety modes and Mac keys.
 
 ![Head-tilt page driving the MuJoCo twin: zone 4 forward (0.8 m/s), speed-zone gauge bottom right, inset top right = twin chase camera](docs/zones.png)
 
-> **Status:** v1.3.1 (2026-12-14): in the race, a trigger held through GO gets a fresh neutral at GO (`GO_SETS_NEUTRAL`). v1.3.0: the steering maths moved into the importable module `steer_tilt.py` (same commands as v1.2.7 on 4,000 random inputs; tested end to end in the [MuJoCo digital twin](https://github.com/emmalieker/unitree-go2air-digital-twin)). v1.2.7: Quest link over USB and Wi-Fi at once. v1.2.x: race hook, Windows support. v1.1.x: speed zones (4 forward levels, full speed at 24°), inset window, controller buttons, twin-only third-person view. Used by the author on a Quest 3 with the twin and in the two-player race (December 2026). Driving the real dog is not yet documented here.
+> **Status:** v1.4.0 (2026-12-17): no trigger needed any more (`CLUTCH = "none"` in `steer_tilt.py`; testers never found the hold-to-drive trigger), the trigger now sets straight ahead again, and the window is head-centred by default (left **Y** switches to room-fixed). v1.3.1 (2026-12-14): in the race, a trigger held through GO gets a fresh neutral at GO (`GO_SETS_NEUTRAL`). v1.3.0: the steering maths moved into the importable module `steer_tilt.py` (same commands as v1.2.7 on 4,000 random inputs; tested end to end in the [MuJoCo digital twin](https://github.com/emmalieker/unitree-go2air-digital-twin)). v1.2.7: Quest link over USB and Wi-Fi at once. v1.2.x: race hook, Windows support. v1.1.x: speed zones (4 forward levels, full speed at 24°), inset window, controller buttons, twin-only third-person view. Used by the author on a Quest 3 with the twin and in the two-player race (December 2026). Driving the real dog is not yet documented here.
 
 ## Steering
 
@@ -19,7 +19,7 @@ Steer a **Unitree Go2 Air robot dog** by tilting and turning your head in a **Me
 
 Head roll (ear to shoulder) is ignored and the dog **never walks sideways** (`STRAFE_ENABLED = False`), so a careless head movement can't push it sideways into something. Backward has only two slow zones because the camera can't see behind the dog. Zones are master values in `steer_tilt.py` (`FWD_ZONES`, `BACK_ZONES`, `YAW_ZONES`); `SPEED_STYLE = "linear"` brings back the v1.0.0 ramp.
 
-- **Clutch.** The dog moves only while you hold the trigger or pinch (WebXR [`selectstart` / `selectend`](https://developer.mozilla.org/docs/Web/API/XRSession/selectstart_event)). Each press sets the neutral pose to wherever your head points at that moment. Releasing sends StopMove at once.
+- **No button to hold** (`CLUTCH = "none"`, default). Straight ahead (neutral) is where your head points when steering starts. **Pull the trigger** (or pinch) to set straight ahead again where you look now; in the room-fixed view this also moves the window in front of you (`RECENTER_ON_TRIGGER`; WebXR [`selectstart`](https://developer.mozilla.org/docs/Web/API/XRSession/selectstart_event)). `CLUTCH = "hold"` brings back hold-to-drive: the dog moves only while the trigger or pinch is held, and each press sets neutral. Releasing sends StopMove at once.
 - **Zones with hysteresis.** To drop back a zone you have to tilt `ZONE_HYST_DEG` (2°) past its edge, so the speed doesn't flicker at a boundary. Walking and turning combine (`COMBINE_AXES`).
 - **Smooth, never jumpy.** Head angles are smoothed (`SMOOTH_TAU_S` 0.15 s), and the speed changes at most 0.5 m/s² and 2.0 rad/s² while you steer. Stopping (release, dead-man, abort, key 0) is always immediate.
 - **Sitting dog stands up first.** The script reads the dog's mode from `rt/lf/sportmodestate`. If the dog is sitting (mode 10) or prone (mode 6) and you tilt past the dead zone, it first sends *Reset / Stand up* (L2+X), waits the measured 1.2 s and the stand-up (mode 8), then moves. Damping (mode 7) is never auto-reset: press `1` on the Mac. The mode numbers 10, 6, 7 and 8 come from recordings of this Go2 Air (2026-12-03).
@@ -39,7 +39,7 @@ Orientation comes from WebXR [`XRFrame.getViewerPose()`](https://developer.mozil
 
 | button | action |
 |---|---|
-| trigger / pinch (hold) | clutch: steer by head tilt |
+| trigger / pinch (press) | straight ahead = where you look now; room-fixed window moves in front of you. With `CLUTCH = "hold"`: hold to steer |
 | right **A** | 1st person ↔ 3rd person, twin only (Mac key `c`, below) |
 | right **B** quick press | standing → *Sit Down* (R1+B); sitting or prone → *Stand up* (L2+X). StopMove first; blocked in *freeze* and after Damping (Mac key `s`) |
 | right **B** hold 0.5 s | Reset / Stand up (below) |
@@ -67,7 +67,7 @@ With `PREVIEW = "mirror"` (default) the script opens `http://localhost:8444/?mir
 ## Safety
 
 - **Dead-man.** StopMove is sent when no pose arrives for `POSE_LOST_STOP_S` (0.3 s), which happens when the headset comes off, the page closes or Wi-Fi drops. It is also sent when the page is hidden.
-- **Tilt abort.** If your head tilts more than `MAX_TILT_ABORT_DEG` (50°) from neutral down or sideways, or more than `MAX_BACK_ABORT_DEG` (35°) up, the script sends StopMove and ignores steering until you release and press the clutch again.
+- **Tilt abort.** If your head tilts more than `MAX_TILT_ABORT_DEG` (50°) from neutral down or sideways, or more than `MAX_BACK_ABORT_DEG` (35°) up, the script sends StopMove and ignores steering until your head is back inside the dead zone (with `CLUTCH = "hold"`: until you release and press the clutch again).
 - **Mac keys** (in the mirror tab) work even in `DRY_RUN`. `0` = Damping (soft e-stop), after which steering stays blocked until `1` = Reset. `m` + `y` changes mode, and `q` quits.
 - **Modes:** only *move* lets head tilt walk or turn the dog. *stationary* and *freeze* block steering. There is no *risky* mode here: flips, handstand and two-leg moves are only in the [keyboard menu](https://github.com/emmalieker/unitree-go2air-control-keyboard), locked by `ALLOW_RISKY`. The start mode (default stationary) is approved in the terminal.
 - Use a clear area with nobody near the dog. Keep the physical remote in hand (L2+B = soft stop). Close the Unitree app, because only one WebRTC client can connect at a time.
@@ -81,7 +81,7 @@ Go2 <---- Move / StopMove / virtual remote ---- Mac <---- pitch, yaw, clutch 30x
 Go2 ----- sportmodestate (mode: sit, prone, damping) ---> Mac
 ```
 
-All decisions are made on the Mac: neutral, dead zones, ramps, modes, e-stop state and the dead-man. The page only draws the video and gauge and reports the head angles. With `VIDEO_ANCHOR = "world"` the panel stays fixed in the room about 1.5 m away and 60° wide (`PANEL_HFOV_DEG`; 100 fills most of the view), and each clutch press moves it in front of you (`PANEL_RECENTER_ON_CLUTCH`). With `"head"` it follows your head.
+All decisions are made on the Mac: neutral, dead zones, ramps, modes, e-stop state and the dead-man. The page only draws the video and gauge and reports the head angles. With `VIDEO_ANCHOR = "head"` (default since v1.4.0) the panel follows your head. With `"world"` the panel stays fixed in the room about 1.5 m away and 60° wide (`PANEL_HFOV_DEG`; 100 fills most of the view), and each trigger pull moves it in front of you.
 
 ## Steering module: `steer_tilt.py` (use it in your own app)
 
@@ -129,7 +129,7 @@ This script can be one of the steering methods of the [Go2 race](https://github.
 
 - The race hook is only active when the referee sets `GO2_RACE=1`. It then loads `race_link.py` and `race_hud.js` from the race folder (`GO2_RACE_DIR`). Run on its own, the script behaves exactly as before.
 - In the race, steering is locked until GO, the race display (ready text, clock, laps, checkpoints, results) is drawn on top of this page, and the referee sets the ports, the twin address and the mode.
-- Ready = hold **both grips (the trigger stays the drive clutch)** until the text has filled green. Click **both sticks** = back to the race menu.
+- Ready = hold **both triggers** until the text has filled green. Click **both sticks** = back to the race menu.
 
 ## Requirements
 

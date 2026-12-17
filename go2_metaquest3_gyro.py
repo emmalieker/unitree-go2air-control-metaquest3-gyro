@@ -14,10 +14,15 @@ How it works
      The steering maths (dead zones, zones, smoothing, abort, ramp) is in steer_tilt.py,
      an importable module with its own master values: other apps (e.g. a race) can use it.
 
-Steering (only while the CLUTCH is held: controller trigger or hand pinch)
+Steering (CLUTCH in steer_tilt.py: "none" = default, no button to hold | "hold" = only while
+the controller trigger or hand pinch is held)
   head DOWN  = walk forward     head UP    = walk backward
   turn RIGHT = rotate right     turn LEFT  = rotate left
-  - Pressing the clutch sets "neutral" = where your head points at that moment.
+  - "none": neutral (straight ahead) = head pose when steering starts. Pulling the trigger (or a
+    pinch) sets it again where you look now and, in the room-fixed view, moves the window in
+    front of you (RECENTER_ON_TRIGGER). A too-far tilt stops the dog until your head is back
+    inside the dead zone.
+  - "hold": pressing the clutch sets "neutral" = where your head points at that moment.
   - Inside the dead zone nothing moves. SPEED_STYLE "zones": the speed steps up zone by
     zone (FWD_ZONES / BACK_ZONES / YAW_ZONES; 2 deg hysteresis so it doesn't flicker).
     SPEED_STYLE "linear": speed rises linearly to the full speed at the *_FULL_DEG angle.
@@ -92,9 +97,13 @@ v1.2.7 (2026-12-11): QUEST_LINK "both" = USB http (SERVER_PORT) + Wi-Fi https (W
 v1.2.6 (2026-12-11): race: X-hold teleport blocked between GO and the finish.
 v1.3.0 (2026-12-14): steering maths and its master values moved to steer_tilt.py (TiltSteer);
   behaviour unchanged (same commands on 4000 random ticks). Edit steering values there.
+v1.4.0 (2026-12-17, user: testers never found the trigger): no trigger needed by default
+  (steer_tilt 1.1.0 CLUTCH "none"); the trigger re-sets straight ahead and recentres the
+  room-fixed window (RECENTER_ON_TRIGGER; in the race only between GO and the finish);
+  head-centred window by default (VIDEO_ANCHOR "head"; left Y switches).
 v1.3.1 (2026-12-14): race: GO_SETS_NEUTRAL - a trigger held through GO (READY is both triggers now)
   gets a fresh neutral at GO, so looking down while waiting does not start the dog at once.
-Author: Emma L. D. Lieker, 2026-12-04 (1.2.6-1.2.7: 2026-12-11, 1.3.0-1.3.1: 2026-12-14), Version 1.3.1
+Author: Emma L. D. Lieker, 2026-12-04 (1.2.6-1.2.7: 2026-12-11, 1.3.0-1.3.1: 2026-12-14, 1.4.0: 2026-12-17), Version 1.4.0
 """
 
 # =============================================================================
@@ -117,7 +126,7 @@ VIDEO_WIDTH    = 1024           # px; frames are scaled to this width before JPE
 JPEG_QUALITY   = 70             # 0..100
 VIDEO_MAX_FPS  = 20             # cap on frames sent to the headset (dog camera gives ~14)
 
-VIDEO_ANCHOR   = "world"        # "world" = panel fixed in the room | "head" = panel follows your head
+VIDEO_ANCHOR   = "head"         # "head" = panel follows your head (default, user 2026-12-17) | "world" = fixed in the room (left Y switches)
 PANEL_DISTANCE_M = 1.5          # video panel distance in front of you
 PANEL_HFOV_DEG = 60             # how wide the panel looks (60 = default; 100 = fills most of the view) (camera itself sees ~78 deg)
 PANEL_RECENTER_ON_CLUTCH = True # "world": each clutch press moves the panel in front of you
@@ -147,7 +156,8 @@ INSET_TOGGLE_KEY = "v"          # Mac key: inset on / see-through / off
 CHASE_TOPIC    = "rt/twin/chase_cam"   # twin only: third-person camera, JPEG base64 in data["jpg"]
 POSE_LOST_STOP_S = 0.3          # no pose message this long -> StopMove (dead-man)
 
-CLUTCH         = "hold"         # "hold" = moves only while trigger / pinch is held
+RECENTER_ON_TRIGGER = True      # CLUTCH "none": trigger / pinch = straight ahead is where you look now + room-fixed window in front
+                                # (CLUTCH = "none" | "hold" is a steering value in steer_tilt.py)
 # Steering values (zones, dead zones, abort angles, smoothing, acceleration) are the master
 # values at the top of steer_tilt.py (next to this script). Edit them there.
 MOVE_SEND_HZ   = 10             # Move commands per second
@@ -244,7 +254,8 @@ _MODES     = ["freeze", "stationary", "move"]          # increasing permission
 _MODE_CYCLE = ["stationary", "move", "freeze"]         # order offered by key m
 _MODE_TEXT = {
     "stationary": "Head steering is OFF (this script has no in-place actions).",
-    "move":       "Head tilt WALKS and TURNS the dog while the clutch is held. Large clear area only.",
+    "move":       "Head tilt WALKS and TURNS the dog" + (" while the clutch is held" if CLUTCH == "hold" else
+                  " (no button needed; trigger = look straight ahead again)") + ". Large clear area only.",
     "freeze":     "NO body motion. Head steering is blocked.",
 }
 _KEYS_BITMAP = ["R1", "L1", "Start", "Select", "R2", "L2", "F1", "F2",
@@ -288,8 +299,6 @@ if VIDEO_ANCHOR not in ("world", "head"):
     sys.exit('VIDEO_ANCHOR must be "world" or "head"')
 if PREVIEW not in ("mirror", "opencv"):
     sys.exit('PREVIEW must be "mirror" or "opencv"')
-if CLUTCH != "hold":
-    sys.exit('CLUTCH: only "hold" is implemented')
 _DOG_CAM = CAMERA_SOURCE == "dog"
 if not _DOG_CAM and CAMERA_SOURCE is not None and not isinstance(CAMERA_SOURCE, int):
     sys.exit('CAMERA_SOURCE must be "dog", a camera number (0, 1, ...) or None (twin: 3rd person only)')
@@ -347,6 +356,7 @@ class Control:
         self.steer = steer_tilt.TiltSteer(**{k: globals()[k] for k in steer_tilt.MASTER})
         self.press_pose = None                   # head pose in the message where the clutch went down
         self.press_roll = 0.0
+        self.recentre_req = False                # trigger pulled (CLUTCH "none"): new neutral next tick
         self.race_locked = False                 # race lock seen on the last tick (GO = lock -> unlock)
         self.inset = "on" if INSET_ON else "off"
         self.sat = False                         # True after Y sent Sit (until a stand-up is sent)
@@ -539,32 +549,55 @@ class Control:
         elif ch in ("q", "\x1b"):
             self.quit = True
 
+    def _recentre_ok(self):
+        """Trigger recentre allowed: RECENTER_ON_TRIGGER, or in a race between GO and the finish."""
+        return CLUTCH == "none" and (RECENTER_ON_TRIGGER or (_RACE is not None and _RACE.racing()))
+
+    def trigger(self):
+        """Trigger / pinch pulled (CLUTCH "none"): straight ahead = here, room-fixed window in front."""
+        if not self._recentre_ok():
+            return
+        self.recentre_req = True
+        self.recenter_n += 1
+
     # -- one control step --
     def tick(self, now):
         dt = 0.0 if self.last_tick is None else min(0.2, now - self.last_tick)
         self.last_tick = now
         pose_ok = self.pose is not None and now - self.pose[3] <= POSE_LOST_STOP_S
         pitch, yaw, held = (self.pose[0], self.pose[1], self.pose[2]) if pose_ok else (0.0, 0.0, False)
+        if CLUTCH == "none":
+            held = pose_ok                       # no button: steering is on while the headset sends a pose
         blocked = ""
 
         # Race GO (lock ends) with the clutch held: re-press it now, so neutral = head pose at GO.
         race_locked = _RACE is not None and _RACE.locked()
         if GO_SETS_NEUTRAL and self.race_locked and not race_locked and held:
-            self.steer.clutch, self.steer.abort_latched = False, False
-            self.press_pose, self.press_roll = (pitch, yaw), self.roll
+            if CLUTCH == "none":
+                self.recentre_req = True
+            else:
+                self.steer.clutch, self.steer.abort_latched = False, False
+                self.press_pose, self.press_roll = (pitch, yaw), self.roll
         self.race_locked = race_locked
 
         # Steering module: clutch edges, neutral, abort, smoothing, zones -> target (tx, ty, tz).
         was_clutched = self.clutch
         (tx, ty, tz), events = self.steer.update(
             {"pitch": pitch, "yaw": yaw, "roll": self.roll, "held": held,
-             "press_pose": self.press_pose, "press_roll": self.press_roll}, dt)
+             "press_pose": self.press_pose, "press_roll": self.press_roll, "recentre": self.recentre_req}, dt)
+        self.recentre_req = False
         for ev in events:
             if ev == "clutch":
-                self.recenter_n += 1
-                self.note("clutch: neutral set", now)
+                if CLUTCH == "hold":
+                    self.recenter_n += 1
+                self.note("steering on: straight ahead set" if CLUTCH == "none" else "clutch: neutral set", now)
+            elif ev == "neutral":
+                if self.moving:
+                    self.stop_move("recentred")
+                self.note("straight ahead set (trigger)", now)
             elif isinstance(ev, tuple) and ev[0] == "abort":
-                self.halt(now, f"tilt beyond {ev[1]} deg - release and press again")
+                self.halt(now, f"tilt beyond {ev[1]} deg - " +
+                          ("look straight ahead again" if CLUTCH == "none" else "release and press again"))
         if not held and (was_clutched or self.moving):
             self.stop_move("pose lost" if not pose_ok else "clutch released")
         wants = tx != 0.0 or ty != 0.0 or tz != 0.0
@@ -617,7 +650,8 @@ class Control:
                   (f"  zone F{self.zones['f']} B{self.zones['b']} T{self.zones['y']}" if SPEED_STYLE == "zones" else "")
                   if self.moving else
                   f"busy {self.busy_until - now:.1f}s" if self.busy(now) else
-                  "clutch held" if self.clutch else "hold trigger + tilt head to steer")
+                  ("tilt head to steer" + (", trigger = straight ahead" if self._recentre_ok() else "") if CLUTCH == "none" else
+                   "clutch held" if self.clutch else "hold trigger + tilt head to steer"))
         if blocked:
             status += f" | {blocked}"
         if now < self.msg_until:
@@ -635,7 +669,8 @@ class Control:
                      "zones": dict(self.zones), "inset": self.inset, "anchor": self.anchor, "view": self.view_mode,
                      "alert": (f"E-STOP - press {RESET_KEY} on the Mac" if self.estopped else
                                f"press y on the Mac to approve {self.pending[0].upper()}" if self.pending else
-                               "tilt too far - release the clutch" if self.abort_latched else "")}
+                               ("tilt too far - look straight ahead again" if CLUTCH == "none" else
+                                "tilt too far - release the clutch") if self.abort_latched else "")}
 
 
 # ---- Web page (served to the Quest browser) ----------------------------------
@@ -861,7 +896,9 @@ async function startXR() {
   gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   let bSince = null, bFired = false, xSince = null, xFired = false, ySince = null, yFired = false; const prevBtn = {};
   let panel = null, lastSend = 0, seenRecenter = st.recenter || 0, recenter = true;
-  session.addEventListener('selectstart', () => { clutch = true; sendPose('xr', true); });  // trigger / pinch down: send now (neutral)
+  session.addEventListener('selectstart', () => {               // trigger / pinch down
+    if (CFG.clutch_hold) { clutch = true; sendPose('xr', true); }  // hold: send now (neutral)
+    else if (ws && ws.readyState === 1) ws.send(JSON.stringify({toggle: 'recenter'})); });  // none: straight ahead here
   session.addEventListener('selectend', () => { clutch = false; });      // released
   session.addEventListener('end', () => { xrOn = false; clutch = false; sendPose('xr', false); requestAnimationFrame(loop2d); });
   xrOn = true; clutch = false;
@@ -914,7 +951,7 @@ async function startXR() {
 
 def page_html():
     cfg = {"dist": PANEL_DISTANCE_M, "panel_w": round(_PANEL_W_M, 4), "send_hz": POSE_SEND_HZ,
-           "canvas_w": VIDEO_WIDTH, "anchor": VIDEO_ANCHOR, "recenter_on_clutch": PANEL_RECENTER_ON_CLUTCH,
+           "canvas_w": VIDEO_WIDTH, "anchor": VIDEO_ANCHOR, "recenter_on_clutch": PANEL_RECENTER_ON_CLUTCH, "clutch_hold": CLUTCH == "hold",
            "pitch_dz": PITCH_DEADZONE_DEG, "pitch_full": PITCH_FULL_DEG, "yaw_dz": YAW_DEADZONE_DEG,
            "yaw_full": YAW_FULL_DEG, "abort": MAX_TILT_ABORT_DEG, "back_abort": MAX_BACK_ABORT_DEG, "back_frac": GAUGE_BACK_FRAC, "desk_range": DESKTOP_RANGE_DEG,
            "zones": ({"fwd": [a for a, _ in FWD_ZONES], "back": [a for a, _ in BACK_ZONES],
@@ -942,6 +979,8 @@ def parse_pose(text):
         return "toggle"
     if d.get("toggle") == "anchor":
         return "anchor"
+    if d.get("toggle") == "recenter":
+        return "recenter"
     if d.get("toggle") == "sit":
         return "sit"
     if d.get("toggle") == "view":
@@ -1021,6 +1060,8 @@ def make_app(ctl, latest):
                         ctl.sit_toggle()
                     elif p == "anchor":
                         ctl.toggle_anchor()
+                    elif p == "recenter":
+                        ctl.trigger()
                     elif p == "reset":
                         ctl.headset_reset()
                     elif p == "teleport":
