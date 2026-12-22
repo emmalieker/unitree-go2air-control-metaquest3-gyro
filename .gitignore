@@ -14,3 +14,7 @@ certs/
 
 # dev-only helper scripts, never published
 Misc/
+
+# backups live in ARCHIVE/, never published
+ARCHIVE/
+*_before_*
